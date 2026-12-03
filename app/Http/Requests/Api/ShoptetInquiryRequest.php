@@ -6,7 +6,9 @@ namespace App\Http\Requests\Api;
 
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
+use App\Dtos\ShoptetInquiryDto;
 use Illuminate\Support\Facades\Log;
+use App\Dtos\ShoptetInquiryCartItemDto;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Contracts\Validation\ValidationRule;
@@ -52,7 +54,7 @@ final class ShoptetInquiryRequest extends FormRequest
         ];
     }
 
-    protected function failedValidation(Validator $validator): void
+    public function failedValidation(Validator $validator): void
     {
         Log::warning('Shoptet inquiry validation failed.', [
             'errors' => $validator->errors()->toArray(),
@@ -62,7 +64,7 @@ final class ShoptetInquiryRequest extends FormRequest
         parent::failedValidation($validator);
     }
 
-    protected function prepareForValidation(): void
+    public function prepareForValidation(): void
     {
         Log::info('Shoptet inquiry webhook received.', ['payload' => $this->all()]);
 
@@ -83,6 +85,58 @@ final class ShoptetInquiryRequest extends FormRequest
         if (is_string($cart)) {
             $this->merge(['cart' => $this->parseCartString($cart)]);
         }
+    }
+
+    public function toShoptetInquiryDto(): ShoptetInquiryDto
+    {
+        return new ShoptetInquiryDto(
+            email: $this->safe()->string('email')->toString(),
+            name: $this->optionalString('name'),
+            phone: $this->optionalString('phone'),
+            street: $this->optionalString('street'),
+            city: $this->optionalString('city'),
+            zip: $this->optionalString('zip'),
+            note: $this->optionalString('note'),
+            externalCode: $this->optionalString('external_code'),
+            currency: $this->optionalString('currency'),
+            cart: $this->shoptetInquiryCartItemDtos(),
+        );
+    }
+
+    private function optionalString(string $key): ?string
+    {
+        $validatedInput = $this->safe();
+
+        return $validatedInput->filled($key) ? $validatedInput->string($key)->toString() : null;
+    }
+
+    /**
+     * @return list<ShoptetInquiryCartItemDto>
+     */
+    private function shoptetInquiryCartItemDtos(): array
+    {
+        $shoptetInquiryCartItemDtos = [];
+
+        $cart = $this->safe()->array('cart');
+
+        foreach (array_keys($cart) as $index) {
+            $row = Arr::array($cart, $index);
+
+            $quantity = $row['quantity'] ?? null;
+            $note = $row['note'] ?? null;
+            $vatRate = $row['vat_rate'] ?? null;
+            $unitPriceWithVat = $row['unit_price_with_vat'] ?? null;
+
+            $shoptetInquiryCartItemDtos[] = new ShoptetInquiryCartItemDto(
+                code: Arr::string($row, 'code'),
+                quantity: is_numeric($quantity) ? (float) $quantity : 1.0,
+                note: is_string($note) ? $note : null,
+                vatRate: is_numeric($vatRate) ? (float) $vatRate : null,
+                unitPriceWithVat: is_numeric($unitPriceWithVat) ? (string) $unitPriceWithVat : null,
+            );
+        }
+
+        return $shoptetInquiryCartItemDtos;
     }
 
     /**
@@ -129,7 +183,12 @@ final class ShoptetInquiryRequest extends FormRequest
             $value = $entry;
 
             if (is_array($entry)) {
-                $label = (string) ($entry['label']['labelName'] ?? $key);
+                $labelName = Arr::get($entry, 'label.labelName');
+
+                if (is_scalar($labelName)) {
+                    $label = (string) $labelName;
+                }
+
                 $value = $entry['value'] ?? null;
             }
 
@@ -199,12 +258,18 @@ final class ShoptetInquiryRequest extends FormRequest
         }
 
         foreach ($items as $item) {
-            if (! is_array($item) || ! isset($item['code'])) {
+            if (! is_array($item)) {
+                continue;
+            }
+
+            $code = $item['code'] ?? null;
+
+            if (! is_scalar($code)) {
                 continue;
             }
 
             $rows[] = array_filter([
-                'code' => (string) $item['code'],
+                'code' => (string) $code,
                 'quantity' => $item['quantity'] ?? 1,
                 'note' => $item['note'] ?? null,
                 'vat_rate' => $item['vatRate'] ?? null,
@@ -216,7 +281,7 @@ final class ShoptetInquiryRequest extends FormRequest
     }
 
     /**
-     * @return array<int, array{code: string, quantity: float}>
+     * @return array<mixed>
      */
     private function parseCartString(string $cart): array
     {

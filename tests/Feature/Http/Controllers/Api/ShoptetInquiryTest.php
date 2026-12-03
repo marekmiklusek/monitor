@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Arr;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(function (): void {
@@ -14,6 +16,7 @@ beforeEach(function (): void {
 });
 
 /**
+ * @param  array<string, mixed>  $overrides
  * @return array<string, mixed>
  */
 function inquiryPayload(array $overrides = []): array
@@ -57,12 +60,12 @@ it('creates an inquiry order in shoptet', function (): void {
 
     $response->assertCreated()->assertJson(['status' => 'ok', 'order_code' => '2026000123']);
 
-    Http::assertSent(function ($request): bool {
+    Http::assertSent(function (Request $request): bool {
         if (! str_contains($request->url(), '/api/orders')) {
             return false;
         }
 
-        $order = $request->data()['data'];
+        $order = Arr::array($request->data(), 'data');
 
         expect($request->header('Shoptet-Private-API-Token'))->toBe(['test-token'])
             ->and($request->url())->toContain('suppressEmailSending=true')
@@ -115,12 +118,12 @@ it('parses a string cart', function (): void {
 
     $this->postJson('/api/shoptet/inquiry/test-secret', $payload)->assertCreated();
 
-    Http::assertSent(function ($request): bool {
+    Http::assertSent(function (Request $request): bool {
         if (! str_contains($request->url(), '/api/orders')) {
             return false;
         }
 
-        $items = collect($request->data()['data']['items'])->where('itemType', 'product')->values();
+        $items = collect(Arr::array($request->data(), 'data.items'))->where('itemType', 'product')->values();
 
         expect($items->pluck('code')->all())->toBe(['44', '55'])
             ->and($items->pluck('amount')->all())->toBe(['2.000', '1.000']);
@@ -139,13 +142,13 @@ it('parses a json string cart', function (): void {
 
     $this->postJson('/api/shoptet/inquiry/test-secret', $payload)->assertCreated();
 
-    Http::assertSent(function ($request): bool {
+    Http::assertSent(function (Request $request): bool {
         if (! str_contains($request->url(), '/api/orders')) {
             return false;
         }
 
-        $order = $request->data()['data'];
-        $items = collect($order['items'])->where('itemType', 'product')->values();
+        $order = Arr::array($request->data(), 'data');
+        $items = collect(Arr::array($order, 'items'))->where('itemType', 'product')->values();
 
         expect($items->pluck('amount')->all())->toBe(['3.000'])
             ->and($order['phone'])->toBe('+420777111222');
@@ -164,12 +167,12 @@ it('omits optional fields and generates an external code', function (): void {
 
     $this->postJson('/api/shoptet/inquiry/test-secret', $payload)->assertCreated();
 
-    Http::assertSent(function ($request): bool {
+    Http::assertSent(function (Request $request): bool {
         if (! str_contains($request->url(), '/api/orders')) {
             return false;
         }
 
-        $order = $request->data()['data'];
+        $order = Arr::array($request->data(), 'data');
 
         expect($order['externalCode'])->toStartWith('inquiry-')
             ->and($order['billingAddress'])->toBe([
@@ -201,12 +204,12 @@ it('falls back to the first variant and default vat rate', function (): void {
 
     $this->postJson('/api/shoptet/inquiry/test-secret', inquiryPayload())->assertCreated();
 
-    Http::assertSent(function ($request): bool {
+    Http::assertSent(function (Request $request): bool {
         if (! str_contains($request->url(), '/api/orders')) {
             return false;
         }
 
-        $item = $request->data()['data']['items'][0];
+        $item = Arr::array($request->data(), 'data.items.0');
 
         expect($item['vatRate'])->toBe('21.00')
             ->and($item['unitPriceWithoutVat'])->toBe('100.00');
@@ -225,12 +228,12 @@ it('creates an order without an item price when the product has no variants', fu
 
     $this->postJson('/api/shoptet/inquiry/test-secret', inquiryPayload())->assertCreated();
 
-    Http::assertSent(function ($request): bool {
+    Http::assertSent(function (Request $request): bool {
         if (! str_contains($request->url(), '/api/orders')) {
             return false;
         }
 
-        $item = $request->data()['data']['items'][0];
+        $item = Arr::array($request->data(), 'data.items.0');
 
         expect($item)->not->toHaveKeys(['unitPriceWithVat', 'unitPriceWithoutVat']);
 
@@ -247,15 +250,15 @@ it('omits shipping, payment and status when not configured', function (): void {
 
     $this->postJson('/api/shoptet/inquiry/test-secret', inquiryPayload())->assertCreated();
 
-    Http::assertSent(function ($request): bool {
+    Http::assertSent(function (Request $request): bool {
         if (! str_contains($request->url(), '/api/orders')) {
             return false;
         }
 
-        $order = $request->data()['data'];
+        $order = Arr::array($request->data(), 'data');
 
         expect($order)->not->toHaveKeys(['shippingGuid', 'paymentMethodGuid', 'statusId'])
-            ->and(collect($order['items'])->pluck('itemType')->all())->toBe(['product']);
+            ->and(collect(Arr::array($order, 'items'))->pluck('itemType')->all())->toBe(['product']);
 
         return true;
     });
@@ -294,7 +297,7 @@ it('creates an order from a flat addon webhook payload', function (): void {
         ],
         'goodsTotal' => ['withoutVat' => 21531, 'vat' => 4521.51, 'withVat' => 26052.51],
         'coupon' => null,
-    ], JSON_UNESCAPED_UNICODE);
+    ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 
     $payload = [
         'id' => 48256,
@@ -319,20 +322,20 @@ it('creates an order from a flat addon webhook payload', function (): void {
         ->assertCreated()
         ->assertJson(['status' => 'ok', 'order_code' => '2026000123']);
 
-    Http::assertSent(function ($request): bool {
+    Http::assertSent(function (Request $request): bool {
         if (! str_contains($request->url(), '/api/orders')) {
             return false;
         }
 
-        $order = $request->data()['data'];
-        $products = collect($order['items'])->where('itemType', 'product')->values();
+        $order = Arr::array($request->data(), 'data');
+        $products = collect(Arr::array($order, 'items'))->where('itemType', 'product')->values();
 
         expect($order['externalCode'])->toBe('84c6fa645450e4af8bd34684acd53b9f')
             ->and($order['email'])->toBe('marek@webotvurci.cz')
             ->and($order)->not->toHaveKey('phone')
             ->and($order['currency'])->toBe(['code' => 'CZK'])
             ->and($order['notes'])->toBe(['customerRemark' => "TEST note\nTelefon: 0915435268"])
-            ->and($order['billingAddress']['fullName'])->toBe('TEST')
+            ->and(Arr::get($order, 'billingAddress.fullName'))->toBe('TEST')
             ->and($products->pluck('code')->all())->toBe(['900784.00', '900787.00'])
             ->and($products->pluck('remark')->all())->toBe(['barva zásuvek/dveří: žlutá', 'barva zásuvek/dveří: modrá']);
 
@@ -373,6 +376,8 @@ it('skips the order when the cart is missing or empty', function (): void {
 });
 
 /**
+ * @param  array<string, mixed>|null  $cart
+ * @param  array<string, mixed>|null  $message
  * @return array<string, mixed>
  */
 function formeoPayload(?array $cart = null, ?array $message = null): array
@@ -422,23 +427,23 @@ it('creates an order from a formeo webhook payload', function (): void {
         ->assertCreated()
         ->assertJson(['status' => 'ok', 'order_code' => '2026000123']);
 
-    Http::assertSent(function ($request): bool {
+    Http::assertSent(function (Request $request): bool {
         if (! str_contains($request->url(), '/api/orders')) {
             return false;
         }
 
-        $order = $request->data()['data'];
+        $order = Arr::array($request->data(), 'data');
 
         expect($order['externalCode'])->toBe('a94b448a31d7ab72a719d1b76a99ffd9')
             ->and($order['email'])->toBe('jan@example.com')
             ->and($order['phone'])->toBe('+420777111222')
             ->and($order['currency'])->toBe(['code' => 'CZK'])
             ->and($order['notes'])->toBe(['customerRemark' => 'Prosím o nabídku.'])
-            ->and($order['billingAddress']['fullName'])->toBe('Jan Novák')
-            ->and($order['items'][0]['code'])->toBe('44')
-            ->and($order['items'][0]['amount'])->toBe('2.000')
-            ->and($order['items'][0]['remark'])->toBe('barva zásuvek: žlutá')
-            ->and($order['items'][0]['unitPriceWithVat'])->toBe('555.00');
+            ->and(Arr::get($order, 'billingAddress.fullName'))->toBe('Jan Novák')
+            ->and(Arr::get($order, 'items.0.code'))->toBe('44')
+            ->and(Arr::get($order, 'items.0.amount'))->toBe('2.000')
+            ->and(Arr::get($order, 'items.0.remark'))->toBe('barva zásuvek: žlutá')
+            ->and(Arr::get($order, 'items.0.unitPriceWithVat'))->toBe('555.00');
 
         return true;
     });
@@ -454,15 +459,15 @@ it('falls back to the addon user fields when the form has no contact fields', fu
 
     $this->postJson('/api/shoptet/inquiry/test-secret', $payload)->assertCreated();
 
-    Http::assertSent(function ($request): bool {
+    Http::assertSent(function (Request $request): bool {
         if (! str_contains($request->url(), '/api/orders')) {
             return false;
         }
 
-        $order = $request->data()['data'];
+        $order = Arr::array($request->data(), 'data');
 
         expect($order['email'])->toBe('logged@example.com')
-            ->and($order['billingAddress']['fullName'])->toBe('Logged User');
+            ->and(Arr::get($order, 'billingAddress.fullName'))->toBe('Logged User');
 
         return true;
     });
@@ -478,12 +483,12 @@ it('uses cart prices and vat as a fallback when the product lookup has none', fu
 
     $this->postJson('/api/shoptet/inquiry/test-secret', formeoPayload())->assertCreated();
 
-    Http::assertSent(function ($request): bool {
+    Http::assertSent(function (Request $request): bool {
         if (! str_contains($request->url(), '/api/orders')) {
             return false;
         }
 
-        $item = $request->data()['data']['items'][0];
+        $item = Arr::array($request->data(), 'data.items.0');
 
         expect($item['vatRate'])->toBe('21.00')
             ->and($item['unitPriceWithVat'])->toBe('4827.90');
@@ -512,10 +517,10 @@ it('skips a formeo payload with an empty cart', function (): void {
 it('skips a formeo payload with an invalid cart json', function (): void {
     Http::fake();
 
-    $message = formeoPayload()['message'];
+    $message = Arr::array(formeoPayload(), 'message');
 
     foreach (['not-json', json_encode(['items' => 'nope']), json_encode(['items' => [['quantity' => 1], 'no-array']])] as $cartValue) {
-        $message['f-99999999']['value'] = $cartValue;
+        Arr::set($message, 'f-99999999.value', $cartValue);
 
         $this->postJson('/api/shoptet/inquiry/test-secret', ['message' => $message])
             ->assertOk()

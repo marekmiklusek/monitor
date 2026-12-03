@@ -5,48 +5,38 @@ declare(strict_types=1);
 namespace App\Actions;
 
 use Illuminate\Support\Str;
+use App\Dtos\ShoptetInquiryDto;
 use Illuminate\Support\Facades\Http;
+use App\Dtos\ShoptetInquiryCartItemDto;
 use Illuminate\Http\Client\PendingRequest;
 
 final readonly class CreateShoptetInquiryOrder
 {
     /**
-     * @param array{
-     *     email: string,
-     *     name?: string|null,
-     *     phone?: string|null,
-     *     street?: string|null,
-     *     city?: string|null,
-     *     zip?: string|null,
-     *     note?: string|null,
-     *     external_code?: string|null,
-     *     currency?: string|null,
-     *     cart: array<int, array{code: string, quantity?: float|int|string|null, note?: string|null, vat_rate?: float|int|string|null, unit_price_with_vat?: float|int|string|null}>
-     * } $inquiry
      * @return array<string, mixed>
      */
-    public function execute(array $inquiry): array
+    public function execute(ShoptetInquiryDto $shoptetInquiryDto): array
     {
-        $items = $this->buildProductItems($inquiry['cart']);
+        $items = $this->buildProductItems($shoptetInquiryDto->cart);
 
         $order = [
-            'externalCode' => $inquiry['external_code'] ?? 'inquiry-'.Str::uuid()->toString(),
-            'email' => $inquiry['email'],
-            'currency' => ['code' => $inquiry['currency'] ?? config()->string('shoptet.currency_code')],
-            'billingAddress' => $this->buildBillingAddress($inquiry),
+            'externalCode' => $shoptetInquiryDto->externalCode ?? 'inquiry-'.Str::uuid()->toString(),
+            'email' => $shoptetInquiryDto->email,
+            'currency' => ['code' => $shoptetInquiryDto->currency ?? config()->string('shoptet.currency_code')],
+            'billingAddress' => $this->buildBillingAddress($shoptetInquiryDto),
             'items' => $items,
         ];
 
-        $phone = $this->normalizePhone($inquiry['phone'] ?? null);
+        $phone = $this->normalizePhone($shoptetInquiryDto->phone);
 
         if ($phone !== null) {
             $order['phone'] = $phone;
         }
 
-        $note = $inquiry['note'] ?? null;
+        $note = $shoptetInquiryDto->note;
 
-        if ($phone === null && ($inquiry['phone'] ?? null) !== null) {
-            $note = mb_trim(($note ?? '')."\nTelefon: ".$inquiry['phone']);
+        if ($phone === null && $shoptetInquiryDto->phone !== null) {
+            $note = mb_trim(($note ?? '')."\nTelefon: ".$shoptetInquiryDto->phone);
         }
 
         if ($note !== null) {
@@ -102,29 +92,29 @@ final readonly class CreateShoptetInquiryOrder
     }
 
     /**
-     * @param  array<int, array{code: string, quantity?: float|int|string|null, note?: string|null, vat_rate?: float|int|string|null, unit_price_with_vat?: float|int|string|null}>  $cart
+     * @param  list<ShoptetInquiryCartItemDto>  $cart
      * @return array<int, array<string, mixed>>
      */
     private function buildProductItems(array $cart): array
     {
         $items = [];
 
-        foreach ($cart as $row) {
-            $code = $row['code'];
+        foreach ($cart as $shoptetInquiryCartItemDto) {
+            $code = $shoptetInquiryCartItemDto->code;
             $variant = $this->fetchVariant($code);
 
-            $fallbackVatRate = isset($row['vat_rate'])
-                ? number_format((float) $row['vat_rate'], 2, '.', '')
+            $fallbackVatRate = $shoptetInquiryCartItemDto->vatRate !== null
+                ? number_format($shoptetInquiryCartItemDto->vatRate, 2, '.', '')
                 : config()->string('shoptet.default_vat_rate');
 
             $item = [
                 'itemType' => 'product',
                 'code' => $code,
-                'amount' => number_format((float) ($row['quantity'] ?? 1), 3, '.', ''),
+                'amount' => number_format($shoptetInquiryCartItemDto->quantity, 3, '.', ''),
                 'vatRate' => $variant['vatRate'] ?? $fallbackVatRate,
             ];
 
-            $note = $row['note'] ?? null;
+            $note = $shoptetInquiryCartItemDto->note;
 
             if ($note !== null) {
                 $item['remark'] = $note;
@@ -135,8 +125,8 @@ final readonly class CreateShoptetInquiryOrder
             if ($price !== null) {
                 $priceField = ($variant['includingVat'] ?? true) ? 'unitPriceWithVat' : 'unitPriceWithoutVat';
                 $item[$priceField] = $price;
-            } elseif (isset($row['unit_price_with_vat'])) {
-                $item['unitPriceWithVat'] = number_format((float) $row['unit_price_with_vat'], 2, '.', '');
+            } elseif ($shoptetInquiryCartItemDto->unitPriceWithVat !== null) {
+                $item['unitPriceWithVat'] = number_format((float) $shoptetInquiryCartItemDto->unitPriceWithVat, 2, '.', '');
             }
 
             $items[] = $item;
@@ -167,20 +157,17 @@ final readonly class CreateShoptetInquiryOrder
     }
 
     /**
-     * @param  array<string, mixed>  $inquiry
      * @return array<string, string>
      */
-    private function buildBillingAddress(array $inquiry): array
+    private function buildBillingAddress(ShoptetInquiryDto $shoptetInquiryDto): array
     {
-        $address = ['fullName' => (string) ($inquiry['name'] ?? $inquiry['email'])];
-
-        foreach (['street' => 'street', 'city' => 'city', 'zip' => 'zip'] as $input => $field) {
-            $address[$field] = (string) ($inquiry[$input] ?? '-');
-        }
-
-        $address['countryCode'] = config()->string('shoptet.country_code');
-
-        return $address;
+        return [
+            'fullName' => $shoptetInquiryDto->name ?? $shoptetInquiryDto->email,
+            'street' => $shoptetInquiryDto->street ?? '-',
+            'city' => $shoptetInquiryDto->city ?? '-',
+            'zip' => $shoptetInquiryDto->zip ?? '-',
+            'countryCode' => config()->string('shoptet.country_code'),
+        ];
     }
 
     private function normalizePhone(?string $phone): ?string

@@ -18,19 +18,19 @@ final readonly class ShoptetInquiryController
         // ...
     }
 
-    public function __invoke(ShoptetInquiryRequest $request): JsonResponse
+    public function __invoke(ShoptetInquiryRequest $shoptetInquiryRequest): JsonResponse
     {
-        /** @var array<string, mixed> $inquiry */
-        $inquiry = $request->validated();
+        $inquiry = $shoptetInquiryRequest->safe()->all();
+        $shoptetInquiryDto = $shoptetInquiryRequest->toShoptetInquiryDto();
 
-        if (($inquiry['cart'] ?? []) === []) {
+        if ($shoptetInquiryDto->cart === []) {
             Log::info('Shoptet inquiry skipped, empty cart.', ['payload' => $inquiry]);
 
             return response()->json(['status' => 'skipped', 'reason' => 'empty-cart']);
         }
 
         try {
-            $order = $this->createShoptetInquiryOrder->execute($inquiry);
+            $order = $this->createShoptetInquiryOrder->execute($shoptetInquiryDto);
         } catch (Throwable $throwable) {
             Log::error('Shoptet inquiry order creation failed.', [
                 'message' => $throwable->getMessage(),
@@ -43,7 +43,7 @@ final readonly class ShoptetInquiryController
 
         Log::info('Shoptet inquiry order created.', [
             'order_code' => $order['code'] ?? null,
-            'external_code' => $inquiry['external_code'] ?? null,
+            'external_code' => $shoptetInquiryDto->externalCode,
         ]);
 
         return response()->json([
